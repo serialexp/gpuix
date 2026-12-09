@@ -89,6 +89,15 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let mut raw_arguments = raw_arguments;
+    // Run the packaged entry in production mode with scenario automation.
+    // --dev-server enables source watching and is for development launches.
+    let test_packaged = raw_arguments.as_slice() == ["__test-packaged-app"];
+    if test_packaged {
+        if !cfg!(feature = "test-support") {
+            return Err("packaged UI tests require a runner built with test-support".into());
+        }
+        raw_arguments.clear();
+    }
     let manifest_position = raw_arguments
         .iter()
         .position(|argument| argument == "--manifest");
@@ -107,6 +116,9 @@ fn run() -> Result<(), String> {
     } else {
         None
     };
+    if test_packaged && embedded.is_none() {
+        return Err("packaged UI tests require an executable with an embedded app".into());
+    }
     let manifest = manifest_path
         .as_ref()
         .map(|path| package::Manifest::read(path))
@@ -127,6 +139,10 @@ fn run() -> Result<(), String> {
             .and_then(|path| bundled_source_path(&path))
     });
     let mut arguments = parse_arguments_with_default(raw_arguments, bundled_source)?;
+    if test_packaged {
+        arguments.options.background = true;
+        arguments.options.dev_server = Some(0);
+    }
     if embedded.is_some() && arguments.options.watch {
         return Err("embedded applications cannot use --watch or --dev-server; use --manifest for development".into());
     }
@@ -274,7 +290,7 @@ fn dimension(value: String, name: &str) -> Result<f32, String> {
 fn usage() -> String {
     format!(
         "Usage: gpx bench-reset APP [--iterations COUNT]\n\
-         Usage: gpx test FILE-OR-DIRECTORY [--output DIRECTORY] [--ui [--background]]\n\
+         Usage: gpx test FILE-OR-DIRECTORY [--packaged [--screenshot-command PATH]] [--output DIRECTORY] [--ui [--background]]\n\
          Usage: gpx package gpuix.json [--format app|binary|deb] [--output PATH]\n\
          Usage: gpx [--manifest gpuix.json] [--check] [--watch] [--background] [--dev-server PORT] [--title TITLE] [--width PX] [--height PX] [app]\n\
          The app is a {} file, run in the embedded Lua runtime, or a {} file,\n\

@@ -22,7 +22,7 @@ stage="$(mktemp -d "$root/dist/.solid-package.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 app="$stage/GPUIX Solid.app"
 (cd packages/native && bun run build:embedded)
-cargo build --release --manifest-path packages/native/Cargo.toml --no-default-features --features lua54,quickjs --bin gpx
+cargo build --release --manifest-path packages/native/Cargo.toml --no-default-features --features lua54,quickjs,test-support --bin gpx
 packages/native/target/release/gpx package examples/solid-workspace/gpuix.json --output "$app"
 
 plutil -lint "$app/Contents/Info.plist"

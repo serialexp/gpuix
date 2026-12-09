@@ -3775,6 +3775,26 @@ gpx test examples/scenarios/
 gpx test examples/scenarios/ --ui
 ```
 
+To test the embedded entry in an installed package, run the same command on
+the packaged executable with `--packaged`:
+
+```sh
+"/path/to/GPUIX Solid.app/Contents/MacOS/GPUIX Solid" test \
+  examples/scenarios-desktop/solid-workspace.json --packaged --output test-results/desktop
+```
+
+This mode uses the embedded manifest for every scenario in the run and
+ignores the scenario's source `app` path. It requires a package built with
+`test-support`. The runner opens the packaged app in the background in
+production mode and uses a temporary, token-authenticated loopback API to
+drive the UI. Ordinary application launches keep the API disabled.
+
+For a single-window packaged app, `--screenshot-command PATH` delegates
+screenshot capture to a local executable. The runner passes the app process
+ID and the destination PNG path as arguments. The command must finish after
+writing the PNG and exit successfully. The desktop CI job uses this option
+to capture the app's X11 client area in Xvfb.
+
 Discovery is recursive, sorted by file path, and includes JSON documents with
 an `app` and `tests` or `steps`. Other valid JSON (such as `tsconfig.json`) is
 ignored. Invalid JSON or invalid scenarios abort before any app starts. Symlinks
@@ -3935,7 +3955,7 @@ gpx test examples/scenarios/counter.json --output test-results/counter
 ```
 
 `schemaVersion` must be 1. Unknown fields and action names are rejected.
-`app` is an entry file resolved relative to the scenario JSON. Each invocation starts
+`app` is an entry file resolved relative to the scenario JSON in source mode. Each invocation starts
 one fresh process (reused between suite cases) and closes it afterward, including
 after failures, or when the results window is closed with `--ui`. The first
 open window is selected initially. The runner generates its own random debug
@@ -5442,7 +5462,8 @@ Downloaded test builds may be blocked by Gatekeeper. Packaging does
 not include updater or installer infrastructure.
 
 The **Desktop distribution** GitHub Actions workflow builds an Apple Silicon ZIP
-on relevant pushes to `main`, or manually from the Actions tab. Download it
+on relevant pushes to `main` or `wip`, or manually from the Actions tab when
+the workflow exists on the default branch. Download it
 from the run's artifacts. Automatic builds are ad-hoc signed. For a public
 distribution, manually run the workflow with **sign** enabled: it imports a
 Developer ID Application certificate into a temporary keychain, signs with
@@ -5455,17 +5476,27 @@ Windows x64, producing `GPUIX-Solid-linux-x64.tar.gz` and
 `GPUIX-Solid-windows-x64.zip`, plus an installable
 `gpuix-solid_<version>_amd64.deb` as the primary Linux package. The tarball remains
 a portable/debug artifact. Linux/Windows artifacts are unsigned;
-the optional **sign** input applies only to macOS. Each platform copies its
-packaged executable into an isolated temporary directory and runs `--check`
-without source sidecars or inherited Lua/Node module paths. This checks loading
-and mounting the embedded application; it does **not** open a window or prove
-GPU rendering, input handling or compatibility with every target machine.
-Linux still needs GPUI's system libraries (including Vulkan and the windowing
-and font libraries); building on Ubuntu 24.04 does not establish support for
-older distributions. CI also installs the `.deb` with apt, verifies its launcher
-and icon, checks its installed executable, and uninstalls it. Windows executables are built with MSVC and do not yet
-include installer/runtime prerequisite handling. Flatpak,
-Windows application icons/signing, and real GUI smoke tests remain follow-ups.
+the optional **sign** input applies only to macOS. Each platform runs a
+source-free `--check` startup check, then runs the same native UI suite on
+the distributed package built with `test-support`. macOS and Windows unpack
+their ZIP archives to a temporary installation directory. Linux installs the
+`.deb` with apt, verifies its launcher and icon, and runs the suite inside
+Xvfb using Mesa's software Vulkan driver before uninstalling it.
+
+The suite asserts startup, mouse and keyboard input, layout changes, and
+state reset. It captures four named screenshots using GPUI frame readback on
+macOS and Windows and X11 window capture on Linux. Download the
+`desktop-ui-*` artifacts for the original PNGs, HTML/JSON reports, logs,
+and tree evidence. The comparison job publishes side-by-side images and
+pairwise scores in `desktop-screenshot-comparison`. It normalizes pixel density
+and softens antialiasing differences before comparison, checks aspect ratios,
+and fails on missing, blank, or materially different frames. Its starter
+limits are 6% aspect drift, 8/255 mean RGB difference, and up to 10% of
+normalized pixels with a channel difference above 24/255.
+
+Linux needs GPUI's windowing, Vulkan, and font libraries. CI covers Ubuntu
+24.04. The Windows build is a portable MSVC executable. Flatpak, Windows
+installers, app icons, signing, and OS-level input checks remain follow-ups.
 
 All three platform jobs also test an isolated installed runner with Bun and
 Cargo removed from its PATH, running outside the checkout: it packages

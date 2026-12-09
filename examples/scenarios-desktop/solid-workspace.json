@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "name": "Installed Solid workspace",
+  "app": "../solid-workspace/main.luax",
+  "timeoutMs": 20000,
+  "tests": [
+    {
+      "name": "Workspace startup and layout",
+      "steps": [
+        { "action": "expectVisible", "testId": "composer" },
+        { "action": "expectVisible", "testId": "activity-panel" },
+        { "action": "expectText", "testId": "compact", "text": "Compact", "exact": true },
+        { "action": "screenshot", "name": "Initial workspace" },
+        { "action": "click", "testId": "compact" },
+        { "action": "expectText", "testId": "compact", "text": "Expand", "exact": true },
+        { "action": "screenshot", "name": "Compact layout" },
+        { "action": "press", "keys": "enter" },
+        { "action": "expectText", "testId": "compact", "text": "Compact", "exact": true },
+        { "action": "click", "testId": "toggle-activity" },
+        { "action": "expectAbsent", "testId": "activity-panel" },
+        { "action": "screenshot", "name": "Activity hidden" }
+      ]
+    },
+    {
+      "name": "Fresh state and conversation selection",
+      "steps": [
+        { "action": "expectVisible", "testId": "activity-panel" },
+        { "action": "expectText", "testId": "conversation-lists", "text": "Visits: 0" },
+        { "action": "click", "testId": "conversation-lists" },
+        { "action": "expectText", "testId": "conversation-lists", "text": "Visits: 1" },
+        { "action": "expectText", "testId": "solid-workspace", "text": "For keeps local state attached to an item" },
+        { "action": "screenshot", "name": "Conversation selected" }
+      ]
+    }
+  ]
+}

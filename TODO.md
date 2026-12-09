@@ -4,14 +4,10 @@
   (Bun/Node fetch is not currently captured). Add transport-provided DNS/TLS and
   per-redirect timings when the shared HTTP client exposes them.
 
-- Extend desktop distribution checks beyond isolated `--check` startup: launch
-  packaged apps on each OS, verify painted content and interaction, and capture
-  screenshots. Linux needs an X11/Wayland session plus a Vulkan-capable GPU or
-  software driver; Windows needs a functioning desktop/graphics session. Also
-  audit Linux shared-library and Windows runtime prerequisites on clean machines,
-  then add Flatpak, Windows installers/icons and signing beyond macOS. Debian
-  packaging now installs a Linux launcher and icon; validate the real application
-  installation in the desktop distribution workflow.
+- Extend packaged GUI smoke coverage to OS-level input, a Wayland session,
+  and additional app runtimes. Audit Linux shared-library and Windows runtime
+  prerequisites on clean machines, then add Flatpak, Windows installers/icons,
+  and signing beyond macOS.
 - After manifest-driven application packaging works, add enforced runtime
   permissions. Until then, applications are trusted, not sandboxed; manifest
   permission declarations must not imply enforcement. Cover Lua's `io`, `os`,

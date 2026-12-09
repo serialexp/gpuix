@@ -2,11 +2,12 @@ name: Desktop distribution
 
 on:
   push:
-    branches: [main]
+    branches: [main, wip]
     paths:
       - 'packages/native/**'
       - 'packages/lua/**'
       - 'examples/solid-workspace/**'
+      - 'examples/scenarios-desktop/**'
       - 'scripts/package-solid.sh'
       - 'scripts/macos-app.sh'
       - 'scripts/app.ts'
@@ -14,6 +15,8 @@ on:
       - 'scripts/app-manifest.test.ts'
       - 'scripts/check-packaged.ts'
       - 'scripts/check-native-packager.ts'
+      - 'scripts/capture-desktop-x11.sh'
+      - 'scripts/compare-desktop-screenshots.py'
       - 'scripts/assets/**'
       - '.github/workflows/macos-distribution.yml'
       - 'bun.lock'
@@ -35,7 +38,7 @@ concurrency:
 
 jobs:
   package-macos:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -114,6 +117,23 @@ jobs:
           path: dist/GPUIX-Solid-macos-*.zip
           if-no-files-found: error
 
+      - name: Install and test the macOS app from its distribution archive
+        run: |
+          install_dir="$RUNNER_TEMP/gpuix-installed"
+          mkdir -p "$install_dir"
+          ditto -x -k dist/GPUIX-Solid-macos-*.zip "$install_dir"
+          app="$install_dir/GPUIX Solid.app"
+          codesign --verify --strict "$app"
+          "$app/Contents/MacOS/GPUIX Solid" test examples/scenarios-desktop/solid-workspace.json \
+            --packaged --output test-results/desktop
+
+      - name: Upload macOS UI evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-ui-macos
+          path: test-results/desktop
+
   package-desktop:
     name: Package - ${{ matrix.platform }} x64
     strategy:
@@ -155,7 +175,7 @@ jobs:
             gcc g++ clang pkg-config cmake dpkg-dev desktop-file-utils \
             libfontconfig-dev libwayland-dev libxkbcommon-x11-dev \
             libx11-xcb-dev libssl-dev libzstd-dev \
-            libvulkan1 vulkan-validationlayers
+            libvulkan1 vulkan-validationlayers mesa-vulkan-drivers xvfb xauth xdotool imagemagick
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -166,14 +186,14 @@ jobs:
       - name: Package the Solid workspace
         run: |
           bun run --cwd packages/native build:embedded
-          cargo build --release --manifest-path packages/native/Cargo.toml --no-default-features --features lua54,quickjs --bin gpx
+          cargo build --release --manifest-path packages/native/Cargo.toml --no-default-features --features lua54,quickjs,test-support --bin gpx
           ./packages/native/target/release/${{ matrix.launcher }} package examples/solid-workspace/gpuix.json --format binary
 
       - name: Verify packaging with an isolated installed runner
         run: bun scripts/check-native-packager.ts ./packages/native/target/release/${{ matrix.launcher }}
 
       - name: Test native archive and packaging code
-        run: cargo test --release --manifest-path packages/native/Cargo.toml --no-default-features --features lua54,quickjs --bin gpx
+        run: cargo test --release --manifest-path packages/native/Cargo.toml --no-default-features --features lua54,quickjs,test-support --bin gpx
 
       - name: Verify the embedded executable without source sidecars
         run: bun scripts/check-packaged.ts "dist/${{ matrix.executable }}"
@@ -191,10 +211,17 @@ jobs:
         run: |
           dpkg-deb --info dist/gpuix-solid_*_amd64.deb
           sudo apt-get install -y ./dist/gpuix-solid_*_amd64.deb
+          trap 'sudo apt-get remove -y gpuix-solid' EXIT
           desktop-file-validate /usr/share/applications/gpuix-solid.desktop
           test -f /usr/share/icons/hicolor/scalable/apps/gpuix-solid.svg
           bun scripts/check-packaged.ts /usr/bin/gpuix-solid
+          lavapipe=$(dpkg -L mesa-vulkan-drivers | grep -E '/lvp_icd(\.[^/]+)?\.json$')
+          VK_DRIVER_FILES="$lavapipe" \
+            env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96' /usr/bin/gpuix-solid \
+            test examples/scenarios-desktop/solid-workspace.json --packaged \
+            --screenshot-command scripts/capture-desktop-x11.sh --output test-results/desktop
           sudo apt-get remove -y gpuix-solid
+          trap - EXIT
           test ! -e /usr/bin/gpuix-solid
           test ! -e /usr/share/applications/gpuix-solid.desktop
 
@@ -211,3 +238,43 @@ jobs:
             dist/GPUIX-Solid-${{ matrix.platform }}-x64.tar.gz
             dist/gpuix-solid_*_amd64.deb
           if-no-files-found: error
+
+      - name: Install and test the Windows app from its distribution archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP 'gpuix-installed'
+          Expand-Archive -LiteralPath 'dist/GPUIX-Solid-windows-x64.zip' -DestinationPath $installDir
+          & (Join-Path $installDir 'GPUIX Solid.exe') test examples/scenarios-desktop/solid-workspace.json --packaged --output test-results/desktop
+          exit $LASTEXITCODE
+
+      - name: Upload desktop UI evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-ui-${{ matrix.platform }}
+          path: test-results/desktop
+
+  compare-desktop:
+    name: Compare packaged desktop screenshots
+    needs: [package-macos, package-desktop]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-ui-*
+          path: test-results/platforms
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Pillow==12.2.0
+      - name: Compare corresponding checkpoints
+        run: |
+          python scripts/compare-desktop-screenshots.py test-results/platforms test-results/comparison
+      - name: Upload screenshot comparisons
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-screenshot-comparison
+          path: test-results/comparison

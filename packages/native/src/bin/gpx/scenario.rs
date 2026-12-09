@@ -117,6 +117,12 @@ impl Drop for Application {
 struct Client {
     address: SocketAddr,
     token: String,
+    capture: Option<WindowCapture>,
+}
+
+struct WindowCapture {
+    command: PathBuf,
+    pid: u32,
 }
 
 impl Client {
@@ -161,12 +167,53 @@ fn message(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-fn launch(entry: &Path, output: &Path, timeout: Duration) -> Result<(Application, Client), String> {
-    let mut command = Command::new(std::env::current_exe().map_err(message)?);
-    command
-        .args(["--background", "--dev-server", "0"])
-        .arg(entry);
-    launch_command(command, output, timeout)
+enum AppLaunch<'a> {
+    Source(PathBuf),
+    Packaged(&'a PackagedRun),
+}
+
+struct PackagedRun {
+    root: tempfile::TempDir,
+    capture_command: Option<PathBuf>,
+}
+
+impl<'a> AppLaunch<'a> {
+    fn new(scenario: &Path, source: &Path, packaged: Option<&'a PackagedRun>) -> Self {
+        match packaged {
+            Some(packaged) => Self::Packaged(packaged),
+            None => Self::Source(scenario.parent().unwrap_or(Path::new(".")).join(source)),
+        }
+    }
+
+    fn launch(&self, output: &Path, timeout: Duration) -> Result<(Application, Client), String> {
+        let mut command = Command::new(std::env::current_exe().map_err(message)?);
+        match self {
+            Self::Source(entry) => {
+                command
+                    .args(["--background", "--dev-server", "0"])
+                    .arg(fs::canonicalize(entry).map_err(message)?);
+            }
+            Self::Packaged(packaged) => {
+                // The parent owns the extraction directory so a killed test app
+                // cannot leave its extracted payload behind.
+                let root = packaged.root.path();
+                command
+                    .arg("__test-packaged-app")
+                    .current_dir(root)
+                    .env("TMPDIR", root)
+                    .env("TMP", root)
+                    .env("TEMP", root);
+            }
+        }
+        let (app, mut client) = launch_command(command, output, timeout)?;
+        if let Self::Packaged(packaged) = self {
+            client.capture = packaged.capture_command.clone().map(|command| WindowCapture {
+                command,
+                pid: app.child.id(),
+            });
+        }
+        Ok((app, client))
+    }
 }
 
 fn launch_command(
@@ -226,7 +273,14 @@ fn launch_command(
     if !address.ip().is_loopback() {
         return Err("debug API address is not loopback".into());
     }
-    Ok((app, Client { address, token }))
+    Ok((
+        app,
+        Client {
+            address,
+            token,
+            capture: None,
+        },
+    ))
 }
 
 fn retry<T>(deadline: Instant, mut check: impl FnMut() -> Result<T, String>) -> Result<T, String> {
@@ -413,6 +467,22 @@ fn perform(
 }
 
 fn screenshot(client: &Client, window: u64, path: &Path) -> Result<Value, String> {
+    if let Some(capture) = &client.capture {
+        let result = Command::new(&capture.command)
+            .arg(capture.pid.to_string())
+            .arg(path)
+            .output()
+            .map_err(message)?;
+        if !result.status.success() {
+            return Err(format!(
+                "screenshot command exited with {}: {}",
+                result.status,
+                String::from_utf8_lossy(&result.stderr).trim()
+            ));
+        }
+        let (width, height) = image::image_dimensions(path).map_err(message)?;
+        return Ok(json!({"width":width,"height":height}));
+    }
     let shot = client.call(
         json!({"method":"screenshot", "window":window}),
         Instant::now() + Duration::from_secs(10),
@@ -570,20 +640,13 @@ fn validate(scenario: &Scenario) -> Result<(), String> {
     Ok(())
 }
 
-fn run_single(arguments: &[String]) -> Result<(), String> {
-    if arguments
-        .iter()
-        .any(|argument| matches!(argument.as_str(), "--help" | "-h"))
-    {
-        println!("Usage: gpx test scenario.json [--output DIRECTORY]");
-        return Ok(());
-    }
-    let path = arguments
-        .first()
-        .filter(|path| !path.starts_with('-'))
-        .ok_or("gpx test requires a scenario JSON file")?;
-    let output = match &arguments[1..] {
-        [] => PathBuf::from("test-results").join(format!(
+fn run_single(
+    path: &Path,
+    output: Option<PathBuf>,
+    packaged: Option<&PackagedRun>,
+) -> Result<(), String> {
+    let output = match output {
+        None => PathBuf::from("test-results").join(format!(
             "run-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -591,17 +654,13 @@ fn run_single(arguments: &[String]) -> Result<(), String> {
                 .map_err(message)?
                 .as_millis()
         )),
-        [option, path] if option == "--output" => PathBuf::from(path),
-        _ => return Err("Usage: gpx test scenario.json [--output DIRECTORY]".into()),
+        Some(path) => path,
     };
     let scenario: Scenario =
         serde_json::from_slice(&fs::read(path).map_err(message)?).map_err(message)?;
     validate(&scenario)?;
     fs::create_dir_all(&output).map_err(message)?;
-    let entry = Path::new(path)
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join(&scenario.app);
+    let app = AppLaunch::new(path, &scenario.app, packaged);
     let started = Instant::now();
     let mut report = Report {
         schema_version: 1,
@@ -611,15 +670,8 @@ fn run_single(arguments: &[String]) -> Result<(), String> {
         error: None,
         steps: Vec::new(),
     };
-    let result = fs::canonicalize(entry)
-        .map_err(message)
-        .and_then(|entry| {
-            launch(
-                &entry,
-                &output,
-                Duration::from_millis(scenario.timeout_ms.max(10_000)),
-            )
-        })
+    let result = app
+        .launch(&output, Duration::from_millis(scenario.timeout_ms.max(10_000)))
         .and_then(|(_app, client)| {
             let deadline = Instant::now() + Duration::from_millis(scenario.timeout_ms.max(10_000));
             let mut window = retry(deadline, || {
@@ -836,6 +888,7 @@ fn run_suite(
     path: &Path,
     output: PathBuf,
     suite: Suite,
+    packaged: Option<&PackagedRun>,
     viewer: Option<&Client>,
     viewer_name: &str,
     offset: usize,
@@ -877,17 +930,8 @@ fn run_suite(
     }
     fs::create_dir_all(&output).map_err(message)?;
     let started = Instant::now();
-    let entry = Path::new(path)
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join(&suite.app);
-    let launched = fs::canonicalize(entry).map_err(message).and_then(|entry| {
-        launch(
-            &entry,
-            &output,
-            Duration::from_millis(suite.timeout_ms.max(10_000)),
-        )
-    });
+    let app = AppLaunch::new(path, &suite.app, packaged);
+    let launched = app.launch(&output, Duration::from_millis(suite.timeout_ms.max(10_000)));
     let startup_duration_ms = started.elapsed().as_millis();
     let (_app, client, mut fatal) = match launched {
         Ok((app, client)) => (Some(app), Some(client), None),
@@ -1150,7 +1194,7 @@ pub(super) fn run(arguments: &[String]) -> Result<(), String> {
         .iter()
         .any(|argument| matches!(argument.as_str(), "--help" | "-h"))
     {
-        println!("Usage: gpx test FILE-OR-DIRECTORY [--output DIRECTORY] [--ui [--background]]");
+        println!("Usage: gpx test FILE-OR-DIRECTORY [--packaged [--screenshot-command PATH]] [--output DIRECTORY] [--ui [--background]]");
         return Ok(());
     }
     let path = Path::new(
@@ -1162,11 +1206,18 @@ pub(super) fn run(arguments: &[String]) -> Result<(), String> {
     let mut output = None;
     let mut ui = false;
     let mut background = false;
+    let mut packaged = false;
+    let mut capture_command = None;
     let mut options = arguments[1..].iter();
     while let Some(option) = options.next() {
         match option.as_str() {
             "--ui" => ui = true,
             "--background" => background = true,
+            "--packaged" => packaged = true,
+            "--screenshot-command" if capture_command.is_none() => {
+                let path = options.next().ok_or("--screenshot-command requires a path")?;
+                capture_command = Some(fs::canonicalize(path).map_err(message)?);
+            }
             "--output" if output.is_none() => {
                 output = Some(PathBuf::from(
                     options.next().ok_or("--output requires a directory")?,
@@ -1178,6 +1229,18 @@ pub(super) fn run(arguments: &[String]) -> Result<(), String> {
     if background && !ui {
         return Err("--background requires --ui (test apps already run in the background)".into());
     }
+    if !packaged && capture_command.is_some() {
+        return Err("--screenshot-command requires --packaged".into());
+    }
+    let packaged = packaged
+        .then(|| {
+            let root = tempfile::Builder::new()
+                .prefix("gpuix-packaged-test-")
+                .tempdir_in(std::path::absolute(std::env::temp_dir())?)?;
+            Ok::<_, std::io::Error>(PackagedRun { root, capture_command })
+        })
+        .transpose()
+        .map_err(message)?;
     let directory = path.is_dir();
     let suites = if directory {
         discover(path)?
@@ -1185,7 +1248,7 @@ pub(super) fn run(arguments: &[String]) -> Result<(), String> {
         let value: Value =
             serde_json::from_slice(&fs::read(path).map_err(message)?).map_err(message)?;
         if value.get("tests").is_none() && !ui {
-            return run_single(arguments);
+            return run_single(path, output, packaged.as_ref());
         }
         vec![(path.to_path_buf(), read_suite(path, value)?)]
     };
@@ -1263,6 +1326,7 @@ pub(super) fn run(arguments: &[String]) -> Result<(), String> {
                 source,
                 suite_output,
                 suite.clone(),
+                packaged.as_ref(),
                 client,
                 &name,
                 offset,
@@ -1448,6 +1512,7 @@ mod tests {
             let client = Client {
                 address,
                 token: "test-token".into(),
+                capture: None,
             };
             let directory = tempfile::tempdir().unwrap();
             let scenario = Scenario {
@@ -1604,6 +1669,7 @@ mod tests {
         let client = Client {
             address,
             token: "example-token".into(),
+            capture: None,
         };
         assert_eq!(
             client
