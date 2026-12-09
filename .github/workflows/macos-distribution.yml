@@ -56,7 +56,8 @@ jobs:
             ~/.cargo/git
             packages/native/target
           key: macos-distribution-${{ runner.arch }}-${{ hashFiles('packages/native/Cargo.lock') }}
-      - run: xcodebuild -downloadComponent MetalToolchain
+      - name: Ensure Metal compiler is available
+        run: xcrun --sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
       - run: bun install --frozen-lockfile
 
       - name: Import Developer ID certificate
