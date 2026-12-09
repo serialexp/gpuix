@@ -11,6 +11,8 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+pub(super) const TEST_USAGE: &str = "Usage: gpx test FILE-OR-DIRECTORY [--packaged [--viewport WIDTHxHEIGHT] [--screenshot-command PATH]] [--output DIRECTORY] [--ui [--background]]";
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Scenario {
@@ -175,6 +177,7 @@ enum AppLaunch<'a> {
 struct PackagedRun {
     root: tempfile::TempDir,
     capture_command: Option<PathBuf>,
+    viewport: Option<String>,
 }
 
 impl<'a> AppLaunch<'a> {
@@ -199,6 +202,7 @@ impl<'a> AppLaunch<'a> {
                 let root = packaged.root.path();
                 command
                     .arg("__test-packaged-app")
+                    .args(packaged.viewport.as_ref())
                     .current_dir(root)
                     .env("TMPDIR", root)
                     .env("TMP", root)
@@ -1189,12 +1193,22 @@ fn discover(directory: &Path) -> Result<Vec<(PathBuf, Suite)>, String> {
     Ok(suites)
 }
 
+pub(super) fn parse_viewport(value: &str) -> Result<(f32, f32), String> {
+    let (width, height) = value
+        .split_once('x')
+        .ok_or("--viewport expects WIDTHxHEIGHT")?;
+    Ok((
+        super::dimension(width.into(), "viewport width")?,
+        super::dimension(height.into(), "viewport height")?,
+    ))
+}
+
 pub(super) fn run(arguments: &[String]) -> Result<(), String> {
     if arguments
         .iter()
         .any(|argument| matches!(argument.as_str(), "--help" | "-h"))
     {
-        println!("Usage: gpx test FILE-OR-DIRECTORY [--packaged [--screenshot-command PATH]] [--output DIRECTORY] [--ui [--background]]");
+        println!("{TEST_USAGE}");
         return Ok(());
     }
     let path = Path::new(
@@ -1208,12 +1222,18 @@ pub(super) fn run(arguments: &[String]) -> Result<(), String> {
     let mut background = false;
     let mut packaged = false;
     let mut capture_command = None;
+    let mut viewport = None;
     let mut options = arguments[1..].iter();
     while let Some(option) = options.next() {
         match option.as_str() {
             "--ui" => ui = true,
             "--background" => background = true,
             "--packaged" => packaged = true,
+            "--viewport" if viewport.is_none() => {
+                let value = options.next().ok_or("--viewport expects WIDTHxHEIGHT")?;
+                parse_viewport(value)?;
+                viewport = Some(value.clone());
+            }
             "--screenshot-command" if capture_command.is_none() => {
                 let path = options.next().ok_or("--screenshot-command requires a path")?;
                 capture_command = Some(fs::canonicalize(path).map_err(message)?);
@@ -1232,12 +1252,19 @@ pub(super) fn run(arguments: &[String]) -> Result<(), String> {
     if !packaged && capture_command.is_some() {
         return Err("--screenshot-command requires --packaged".into());
     }
+    if !packaged && viewport.is_some() {
+        return Err("--viewport requires --packaged".into());
+    }
     let packaged = packaged
         .then(|| {
             let root = tempfile::Builder::new()
                 .prefix("gpuix-packaged-test-")
                 .tempdir_in(std::path::absolute(std::env::temp_dir())?)?;
-            Ok::<_, std::io::Error>(PackagedRun { root, capture_command })
+            Ok::<_, std::io::Error>(PackagedRun {
+                root,
+                capture_command,
+                viewport,
+            })
         })
         .transpose()
         .map_err(message)?;

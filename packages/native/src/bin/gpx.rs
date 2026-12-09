@@ -91,11 +91,17 @@ fn run() -> Result<(), String> {
     let mut raw_arguments = raw_arguments;
     // Run the packaged entry in production mode with scenario automation.
     // --dev-server enables source watching and is for development launches.
-    let test_packaged = raw_arguments.as_slice() == ["__test-packaged-app"];
+    let test_packaged = raw_arguments.first().is_some_and(|arg| arg == "__test-packaged-app");
+    let mut test_viewport = None;
     if test_packaged {
         if !cfg!(feature = "test-support") {
             return Err("packaged UI tests require a runner built with test-support".into());
         }
+        test_viewport = match &raw_arguments[1..] {
+            [] => None,
+            [viewport] => Some(scenario::parse_viewport(viewport)?),
+            _ => return Err("expected a single packaged test viewport".into()),
+        };
         raw_arguments.clear();
     }
     let manifest_position = raw_arguments
@@ -142,6 +148,10 @@ fn run() -> Result<(), String> {
     if test_packaged {
         arguments.options.background = true;
         arguments.options.dev_server = Some(0);
+        if let Some((width, height)) = test_viewport {
+            arguments.options.width = Some(width);
+            arguments.options.height = Some(height);
+        }
     }
     if embedded.is_some() && arguments.options.watch {
         return Err("embedded applications cannot use --watch or --dev-server; use --manifest for development".into());
@@ -290,7 +300,7 @@ fn dimension(value: String, name: &str) -> Result<f32, String> {
 fn usage() -> String {
     format!(
         "Usage: gpx bench-reset APP [--iterations COUNT]\n\
-         Usage: gpx test FILE-OR-DIRECTORY [--packaged [--screenshot-command PATH]] [--output DIRECTORY] [--ui [--background]]\n\
+         {test_usage}\n\
          Usage: gpx package gpuix.json [--format app|binary|deb] [--output PATH]\n\
          Usage: gpx [--manifest gpuix.json] [--check] [--watch] [--background] [--dev-server PORT] [--title TITLE] [--width PX] [--height PX] [app]\n\
          The app is a {} file, run in the embedded Lua runtime, or a {} file,\n\
@@ -302,7 +312,8 @@ fn usage() -> String {
          --title, --width and --height beat the app's own window options.",
         either(LUA_EXTENSIONS.into_iter()),
         either(JS_EXTENSIONS.into_iter()),
-        BUNDLED_ENTRIES.join(", ")
+        BUNDLED_ENTRIES.join(", "),
+        test_usage = scenario::TEST_USAGE,
     )
 }
 

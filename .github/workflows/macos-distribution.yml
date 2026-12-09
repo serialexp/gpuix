@@ -32,6 +32,9 @@ on:
 permissions:
   contents: read
 
+env:
+  DESKTOP_TEST_VIEWPORT: 960x600
+
 concurrency:
   group: desktop-distribution-${{ github.ref }}
   cancel-in-progress: false
@@ -126,7 +129,7 @@ jobs:
           app="$install_dir/GPUIX Solid.app"
           codesign --verify --strict "$app"
           "$app/Contents/MacOS/GPUIX Solid" test examples/scenarios-desktop/solid-workspace.json \
-            --packaged --output test-results/desktop
+            --packaged --viewport "$DESKTOP_TEST_VIEWPORT" --output test-results/desktop
 
       - name: Upload macOS UI evidence
         if: ${{ !cancelled() }}
@@ -223,7 +226,8 @@ jobs:
           VK_DRIVER_FILES="$lavapipe" \
             env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96' /usr/bin/gpuix-solid \
             test examples/scenarios-desktop/solid-workspace.json --packaged \
-            --screenshot-command scripts/capture-desktop-x11.sh --output test-results/desktop
+            --viewport "$DESKTOP_TEST_VIEWPORT" --screenshot-command scripts/capture-desktop-x11.sh \
+            --output test-results/desktop
           sudo apt-get remove -y gpuix-solid
           trap - EXIT
           test ! -e /usr/bin/gpuix-solid
@@ -249,7 +253,7 @@ jobs:
         run: |
           $installDir = Join-Path $env:RUNNER_TEMP 'gpuix-installed'
           Expand-Archive -LiteralPath 'dist/GPUIX-Solid-windows-x64.zip' -DestinationPath $installDir
-          & (Join-Path $installDir 'GPUIX Solid.exe') test examples/scenarios-desktop/solid-workspace.json --packaged --output test-results/desktop
+          & (Join-Path $installDir 'GPUIX Solid.exe') test examples/scenarios-desktop/solid-workspace.json --packaged --viewport $env:DESKTOP_TEST_VIEWPORT --output test-results/desktop
           exit $LASTEXITCODE
 
       - name: Upload desktop UI evidence

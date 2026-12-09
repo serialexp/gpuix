@@ -3788,6 +3788,8 @@ ignores the scenario's source `app` path. It requires a package built with
 `test-support`. The runner opens the packaged app in the background in
 production mode and uses a temporary, token-authenticated loopback API to
 drive the UI. Ordinary application launches keep the API disabled.
+`--viewport WIDTHxHEIGHT` requests a logical size for the app's main
+window in packaged mode. It is subject to the host display's size limits.
 
 For a single-window packaged app, `--screenshot-command PATH` delegates
 screenshot capture to a local executable. The runner passes the app process
@@ -5484,7 +5486,7 @@ their ZIP archives to a temporary installation directory. Linux installs the
 Xvfb using Mesa's software Vulkan driver before uninstalling it.
 
 The suite asserts startup, mouse and keyboard input, layout changes, and
-state reset. It captures four named screenshots using GPUI frame readback on
+state reset at a shared 960×600 logical window size. It captures four named screenshots using GPUI frame readback on
 macOS and Windows and X11 window capture on Linux. Download the
 `desktop-ui-*` artifacts for the original PNGs, HTML/JSON reports, logs,
 and tree evidence. The comparison job publishes side-by-side images and
