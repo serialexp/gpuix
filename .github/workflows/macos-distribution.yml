@@ -184,11 +184,14 @@ jobs:
       - name: Test manifest and payload collection
         run: bunx vitest run scripts/app-manifest.test.ts
 
+      - name: Build embedded framework bundles
+        run: bun run --cwd packages/native build:embedded
+
+      - name: Build the release launcher
+        run: cargo build --release --manifest-path packages/native/Cargo.toml --no-default-features --features lua54,quickjs,test-support --bin gpx
+
       - name: Package the Solid workspace
-        run: |
-          bun run --cwd packages/native build:embedded
-          cargo build --release --manifest-path packages/native/Cargo.toml --no-default-features --features lua54,quickjs,test-support --bin gpx
-          ./packages/native/target/release/${{ matrix.launcher }} package examples/solid-workspace/gpuix.json --format binary
+        run: ./packages/native/target/release/${{ matrix.launcher }} package examples/solid-workspace/gpuix.json --format binary
 
       - name: Verify packaging with an isolated installed runner
         run: bun scripts/check-native-packager.ts ./packages/native/target/release/${{ matrix.launcher }}
