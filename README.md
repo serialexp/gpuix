@@ -3788,8 +3788,10 @@ ignores the scenario's source `app` path. It requires a package built with
 `test-support`. The runner opens the packaged app in the background in
 production mode and uses a temporary, token-authenticated loopback API to
 drive the UI. Ordinary application launches keep the API disabled.
-`--viewport WIDTHxHEIGHT` requests a logical size for the app's main
-window in packaged mode. It is subject to the host display's size limits.
+`--viewport WIDTHxHEIGHT` requests a logical size for the app's first
+startup window in packaged mode. It is subject to the host display's size
+limits. For normal Lua/LuaX launches, `--width` and `--height` also apply
+to the first startup window.
 
 For a single-window packaged app, `--screenshot-command PATH` delegates
 screenshot capture to a local executable. The runner passes the app process

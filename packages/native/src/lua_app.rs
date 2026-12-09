@@ -26,29 +26,33 @@ pub fn check_lua_file(path: impl AsRef<Path>) -> Result<(), String> {
     Ok(())
 }
 
+fn launch_window_options(
+    runtime: &LuaRuntime,
+    path: &Path,
+    options: &AppOptions,
+) -> Vec<WindowOptions> {
+    let mut windows = runtime.window_options();
+    if options.background {
+        for window in &mut windows {
+            window.focus = false;
+        }
+    }
+    if let Some(window) = windows.iter_mut().find(|window| window.open) {
+        if !runtime.is_application_entry() {
+            window.title = options.title.clone().unwrap_or_else(|| default_title(path));
+        }
+        window.width = options.width.unwrap_or(window.width);
+        window.height = options.height.unwrap_or(window.height);
+    }
+    windows
+}
+
 pub fn run_lua_file(path: impl AsRef<Path>, options: AppOptions) -> Result<(), String> {
     let dev_server = crate::script::server::Server::start(options.dev_server)?;
     let path = path.as_ref().to_path_buf();
     let runtime = LuaRuntime::load_application_file(&path)?;
     let application_entry = runtime.is_application_entry();
-    let mut window_options = runtime.window_options();
-    if options.background {
-        for window in &mut window_options {
-            window.focus = false;
-        }
-    }
-    if !application_entry {
-        let main = window_options
-            .iter_mut()
-            .find(|window| window.id == "main")
-            .expect("legacy Lua runtime has a main window");
-        main.title = options
-            .title
-            .clone()
-            .unwrap_or_else(|| default_title(&path));
-        main.width = options.width.unwrap_or(main.width);
-        main.height = options.height.unwrap_or(main.height);
-    }
+    let window_options = launch_window_options(&runtime, &path, &options);
     if !window_options.iter().any(|window| window.open) {
         return Err("Lua application must open at least one window at startup".to_string());
     }
@@ -523,19 +527,7 @@ fn reset_lua_host(
     cx: &mut gpui::App,
 ) -> Result<serde_json::Value, String> {
     let mut fresh = LuaRuntime::load_application_file(path)?;
-    let mut specs = fresh.window_options();
-    if options.background {
-        for spec in &mut specs {
-            spec.focus = false;
-        }
-    }
-    if !fresh.is_application_entry() {
-        if let Some(main) = specs.iter_mut().find(|spec| spec.id == "main") {
-            main.title = options.title.clone().unwrap_or_else(|| default_title(path));
-            main.width = options.width.unwrap_or(main.width);
-            main.height = options.height.unwrap_or(main.height);
-        }
-    }
+    let specs = launch_window_options(&fresh, path, options);
     if !specs.iter().any(|spec| spec.open) {
         return Err("reset application must open at least one window".into());
     }
